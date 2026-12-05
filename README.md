@@ -1,7 +1,7 @@
 # Passable Badge
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/default)
-[![version](https://img.shields.io/badge/version-v1.0.0-blue.svg)](https://github.com/GBear09/passable-badge/releases)
+[![version](https://img.shields.io/badge/version-v1.1.0-blue.svg)](https://github.com/GBear09/passable-badge/releases)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 A robust, customizable **Material 3 Expressive** custom badge for Home Assistant (`custom:passable-badge`) aligned with the Passable dashboard card suite (`passable-room-card`, `passable-status-summary-card`, `passable-safety-card`, and Nerwyn Material You v5 tokens).
@@ -49,6 +49,12 @@ Designed to replace native `entity` badges, `mushroom-template-badge`, `modern-c
 | `layout` | string | `"horizontal"` | `"horizontal"`, `"stacked"`, `"icon_only"` |
 | `icon_style` | string | `"well"` | `"well"`, `"plain"`, `"filled"`, `"avatar"`, `"none"` |
 | `color` | string | `"primary"` | Named token (`primary`, `state`, `good`, `warn`, `danger`, `info`, `purple`, `teal`, `neutral`) or any CSS color |
+| `background_color` | string | — | Custom background color override (named token, hex/RGB/CSS var, or Jinja template) |
+| `text_color` | string | — | Custom text color override (named token, hex/RGB/CSS var, or Jinja template) |
+| `thresholds` | list | — | Numeric color stops (`value` / `from`, `color`, `background_color`, `text_color`, `icon`, `variant`, `animation`) |
+| `threshold_apply_to` | string | `"auto"` | Where threshold `color` applies: `"auto"`, `"text"`, `"background"`, or `"all"` |
+| `threshold_entity` | string | Primary | Optional entity ID to read numeric threshold value from |
+| `threshold_attribute` | string | — | Optional attribute to read numeric threshold value from |
 | `indicator` | string | `"none"` | `"none"`, `"ring"`, `"bar"`, `"dot"` |
 | `min` / `max` | number | `0` / `100` | Range for `ring` and `bar` indicators |
 | `segments` | list | — | List of `{ from, color }` threshold segments |
@@ -111,23 +117,28 @@ tap_action:
         type: custom:passable-lock-manager-card
 ```
 
-### 3. Circular Gauge Ring Badge (Replaces `modern-circular-gauge-badge`)
+### 3. Circular Gauge Ring & Value Thresholds (CPU Temperature)
 
 ```yaml
 type: custom:passable-badge
 entity: sensor.touchkio_ha_wall_panel_processor_temperature
-show_name: false
+label: CPU Temp
 variant: tonal
 indicator: ring
 min: 30
 max: 90
-segments:
-  - from: 0
+threshold_apply_to: text
+thresholds:
+  - value: 0
     color: good
-  - from: 65
+  - value: 50
     color: warn
-  - from: 80
+  - value: 70
     color: danger
+  - value: 85
+    color: danger
+    variant: filled
+    animation: pulse
 ```
 
 ### 4. Multi-Entity Open Doors/Windows Count

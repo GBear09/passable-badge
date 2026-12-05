@@ -1,6 +1,6 @@
 {
   "name": "passable-badge",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Material 3 Expressive custom badge for Home Assistant with tonal/filled/tinted variants, no-code state & threshold rules, circular gauge rings, progress bars, multi-entity aggregation, and live Jinja2 templates.",
   "main": "passable-badge.js",
   "repository": {

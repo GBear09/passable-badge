@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.1.0
+
+- Added explicit `background_color` and `text_color` customization options (supporting semantic names, hex/RGB/CSS variables, and Jinja2 templates)
+- Added numeric **Value Thresholds** (`thresholds`, `threshold_apply_to`, `threshold_entity`, `threshold_attribute`) to dynamically change badge, text, or background colors based on numeric sensor values (e.g., CPU temperature)
+- Upgraded Visual UI Editor with native color swatches, dedicated **Value Thresholds** section with a one-click **CPU Temp Preset**, and `background_color` / `text_color` / `variant` / `animation` / `between` min-max controls inside Rules
+
 ## v1.0.0
 
 - Initial release of **Passable Badge** (`custom:passable-badge`)

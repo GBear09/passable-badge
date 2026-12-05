@@ -9,7 +9,7 @@
  * aggregation, live Jinja2 template subscriptions, and browser_mod actions.
  */
 
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.1.0";
 
 console.info(
   `%c PASSABLE-BADGE %c v${CARD_VERSION} IS LOADED `,
@@ -334,6 +334,67 @@ function evaluateRules(rules, hass, primaryEntityId, mergeRules = false) {
     }
   }
   return merged;
+}
+
+function evaluateThresholds(config, hass, stateObj = null, multiResult = null) {
+  const thresholds = Array.isArray(config?.thresholds) ? config.thresholds : [];
+  if (thresholds.length === 0) return null;
+
+  const targetEntity = config.threshold_entity || config.entity;
+  const targetStateObj =
+    targetEntity && hass?.states ? hass.states[targetEntity] : stateObj;
+  const attr = config.threshold_attribute || config.attribute;
+
+  let rawVal = null;
+  if (targetStateObj) {
+    rawVal = attr ? targetStateObj.attributes?.[attr] : targetStateObj.state;
+  } else if (multiResult && Number.isFinite(multiResult.numericValue)) {
+    rawVal = multiResult.numericValue;
+  }
+
+  const numVal = Number(rawVal);
+  if (!Number.isFinite(numVal)) return null;
+
+  const valid = thresholds
+    .filter((t) => t && Number.isFinite(Number(t.value ?? t.from)))
+    .sort((a, b) => Number(a.value ?? a.from) - Number(b.value ?? b.from));
+
+  let matched = null;
+  for (const t of valid) {
+    const stop = Number(t.value ?? t.from);
+    if (numVal >= stop) {
+      matched = t;
+    }
+  }
+  if (!matched) return null;
+
+  const out = {};
+  if (matched.color !== undefined && matched.color !== "") out.color = matched.color;
+  if (matched.background_color !== undefined && matched.background_color !== "") {
+    out.background_color = matched.background_color;
+  }
+  if (matched.text_color !== undefined && matched.text_color !== "") {
+    out.text_color = matched.text_color;
+  }
+  if (matched.icon !== undefined && matched.icon !== "") out.icon = matched.icon;
+  if (matched.variant !== undefined && matched.variant !== "") out.variant = matched.variant;
+  if (matched.animation !== undefined && matched.animation !== "") out.animation = matched.animation;
+
+  const applyTo = String(config.threshold_apply_to || "auto").toLowerCase();
+  if (out.color) {
+    if (applyTo === "text" && out.text_color === undefined) {
+      out.text_color = out.color;
+    } else if (applyTo === "background" && out.background_color === undefined) {
+      out.background_color = out.color;
+    } else if (applyTo === "all") {
+      if (out.text_color === undefined) out.text_color = out.color;
+      if (config.variant === "filled" && out.background_color === undefined) {
+        out.background_color = out.color;
+      }
+    }
+  }
+
+  return out;
 }
 
 function evaluateMultiEntities(config, hass) {
@@ -720,7 +781,7 @@ class PassableBadge extends LitElement {
   _syncTemplateSubscriptions() {
     const cfg = this.config;
     if (!cfg) return;
-    const fields = ["label", "name", "content", "secondary_text", "icon", "color"];
+    const fields = ["label", "name", "content", "secondary_text", "icon", "color", "background_color", "text_color"];
     const entries = [];
     for (const f of fields) {
       if (hasTemplate(cfg[f])) {
@@ -1010,13 +1071,18 @@ class PassableBadge extends LitElement {
 
     const ruleOverrides = evaluateRules(cfg.rules, this.hass, primaryEntity, Boolean(cfg.merge_rules));
     const multiResult = evaluateMultiEntities(cfg, this.hass);
+    const thresholdOverrides = evaluateThresholds(cfg, this.hass, stateObj, multiResult);
+    const mergedOverrides =
+      thresholdOverrides || ruleOverrides
+        ? { ...(thresholdOverrides || {}), ...(ruleOverrides || {}) }
+        : null;
 
     const isUnavailable =
       Boolean(primaryEntity) &&
       (!stateObj || ["unavailable", "unknown"].includes(String(stateObj.state).toLowerCase()));
 
     const shouldHide =
-      Boolean(ruleOverrides?.hide) ||
+      Boolean(mergedOverrides?.hide) ||
       (Boolean(cfg.hide_when_unavailable) && isUnavailable) ||
       Boolean(multiResult?.shouldHideZero);
 
@@ -1026,22 +1092,24 @@ class PassableBadge extends LitElement {
     }
     this.hidden = false;
 
-    const variant = ruleOverrides?.variant || cfg.variant || "tonal";
+    const variant = mergedOverrides?.variant || cfg.variant || "tonal";
     const shape = cfg.shape || "pill";
     const size = cfg.size || "default";
     const layout = cfg.layout || "horizontal";
-    const iconStyle = ruleOverrides?.icon_style || cfg.icon_style || "well";
-    const animation = ruleOverrides?.animation || cfg.animation || "none";
+    const iconStyle = mergedOverrides?.icon_style || cfg.icon_style || "well";
+    const animation = mergedOverrides?.animation || cfg.animation || "none";
 
-    const rawColor = this._resolveField("color", ruleOverrides, "primary");
+    const rawColor = this._resolveField("color", mergedOverrides, "primary");
     const resolvedColor = resolveColor(rawColor, stateObj);
 
     const indicator = computeIndicator(cfg, this.hass, resolvedColor, multiResult);
     const activeAccent = indicator?.color || resolvedColor;
 
-    const explicitTextColor = ruleOverrides?.text_color || cfg.text_color;
-    const explicitBgColor = ruleOverrides?.background_color || cfg.background_color;
-    const filledText = explicitTextColor || getContrastTextColor(activeAccent);
+    const rawTextColor = this._resolveField("text_color", mergedOverrides, null);
+    const rawBgColor = this._resolveField("background_color", mergedOverrides, null);
+    const explicitTextColor = rawTextColor ? resolveColor(rawTextColor, stateObj) : null;
+    const explicitBgColor = rawBgColor ? resolveColor(rawBgColor, stateObj) : null;
+    const filledText = explicitTextColor || getContrastTextColor(explicitBgColor || activeAccent);
 
     // Resolve Label / Name
     const defaultName = stateObj?.attributes?.friendly_name || primaryEntity || "";
@@ -1051,15 +1119,15 @@ class PassableBadge extends LitElement {
       ? this._templateValues.name
       : undefined;
     const labelText =
-      ruleOverrides?.label ??
+      mergedOverrides?.label ??
       (hasTemplate(cfg.label) || hasTemplate(cfg.name)
         ? labelTpl ?? defaultName
         : cfg.label ?? cfg.name ?? defaultName);
 
     // Resolve Value / Content
     let valueText = "";
-    if (ruleOverrides?.value_text !== undefined) {
-      valueText = String(ruleOverrides.value_text);
+    if (mergedOverrides?.value_text !== undefined) {
+      valueText = String(mergedOverrides.value_text);
     } else if (cfg.content !== undefined) {
       valueText = hasTemplate(cfg.content)
         ? this._templateValues.content ?? ""
@@ -1075,8 +1143,8 @@ class PassableBadge extends LitElement {
 
     // Resolve Secondary Text
     let secondaryText = "";
-    if (ruleOverrides?.secondary_text !== undefined) {
-      secondaryText = String(ruleOverrides.secondary_text);
+    if (mergedOverrides?.secondary_text !== undefined) {
+      secondaryText = String(mergedOverrides.secondary_text);
     } else if (cfg.secondary_entity && this.hass?.states?.[cfg.secondary_entity]) {
       const secObj = this.hass.states[cfg.secondary_entity];
       const secVal = cfg.secondary_attribute
@@ -1090,7 +1158,7 @@ class PassableBadge extends LitElement {
     }
 
     // Resolve Icon
-    const resolvedIcon = this._resolveField("icon", ruleOverrides, null);
+    const resolvedIcon = this._resolveField("icon", mergedOverrides, null);
     const showIcon = cfg.show_icon !== false && iconStyle !== "none";
     const hasAvatar = showIcon && iconStyle === "avatar" && Boolean(stateObj?.attributes?.entity_picture);
     const showName = cfg.show_name !== false && Boolean(labelText) && layout !== "icon_only";
@@ -1107,6 +1175,8 @@ class PassableBadge extends LitElement {
       `--pb-accent: ${activeAccent}`,
       variant === "filled" ? `--pb-filled-fg: ${filledText}` : "",
       explicitTextColor ? `--pb-custom-fg: ${explicitTextColor}` : "",
+      explicitTextColor ? `--pb-label-fg: color-mix(in srgb, ${explicitTextColor} 84%, transparent)` : "",
+      explicitTextColor ? `--pb-secondary-fg: color-mix(in srgb, ${explicitTextColor} 78%, transparent)` : "",
       explicitBgColor ? `--pb-custom-bg: ${explicitBgColor}` : "",
     ]
       .filter(Boolean)
@@ -1561,13 +1631,13 @@ class PassableBadge extends LitElement {
       .badge-label {
         font-size: 10.5px;
         font-weight: 500;
-        color: var(--m3-on-surface-variant);
+        color: var(--pb-label-fg, var(--m3-on-surface-variant));
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .variant-filled .badge-label {
-        color: color-mix(in srgb, var(--pb-filled-fg, #fff) 84%, transparent);
+        color: var(--pb-label-fg, color-mix(in srgb, var(--pb-filled-fg, #fff) 84%, transparent));
       }
       .badge-value {
         font-size: 12.5px;
@@ -1579,11 +1649,11 @@ class PassableBadge extends LitElement {
       }
       .badge-secondary {
         font-size: 10px;
-        color: var(--m3-on-surface-variant);
+        color: var(--pb-secondary-fg, var(--m3-on-surface-variant));
         white-space: nowrap;
       }
       .variant-filled .badge-secondary {
-        color: color-mix(in srgb, var(--pb-filled-fg, #fff) 78%, transparent);
+        color: var(--pb-secondary-fg, color-mix(in srgb, var(--pb-filled-fg, #fff) 78%, transparent));
       }
 
       .trailing-chip {
@@ -1822,6 +1892,80 @@ class PassableBadgeEditor extends LitElement {
     this._emit(updated);
   }
 
+  _addThreshold() {
+    const thresholds = [...(this.config.thresholds || []), { value: 50, color: "warn" }];
+    this._emit({ ...this.config, thresholds });
+  }
+
+  _applyCpuTempPreset() {
+    const thresholds = [
+      { value: 0, color: "good" },
+      { value: 50, color: "warn" },
+      { value: 70, color: "danger" },
+      { value: 85, color: "danger", variant: "filled", animation: "pulse" },
+    ];
+    this._emit({
+      ...this.config,
+      threshold_apply_to: this.config.threshold_apply_to || "text",
+      thresholds,
+    });
+  }
+
+  _updateThreshold(idx, field, val) {
+    const thresholds = [...(this.config.thresholds || [])];
+    const next = { ...thresholds[idx] };
+    if (val === "" || val === undefined) {
+      delete next[field];
+    } else if (field === "value") {
+      const n = Number(val);
+      if (Number.isFinite(n)) next.value = n;
+      else delete next.value;
+    } else {
+      next[field] = val;
+    }
+    thresholds[idx] = next;
+    this._emit({ ...this.config, thresholds });
+  }
+
+  _removeThreshold(idx) {
+    const thresholds = [...(this.config.thresholds || [])];
+    thresholds.splice(idx, 1);
+    const updated = { ...this.config };
+    if (thresholds.length === 0) delete updated.thresholds;
+    else updated.thresholds = thresholds;
+    this._emit(updated);
+  }
+
+  _renderColorInput(label, value, onChange, placeholder = "Color, #hex, or var(--...)") {
+    const strVal = value ? String(value) : "";
+    const isHex = /^#[0-9a-fA-F]{6}$/.test(strVal.trim());
+    const swatchVal = isHex ? strVal.trim() : "#0284c7";
+    return html`
+      <div class="field-col">
+        ${label ? html`<label class="field-label">${label}</label>` : ""}
+        <div class="color-input-row">
+          <input
+            class="color-swatch"
+            type="color"
+            .value=${swatchVal}
+            title="Pick hex color"
+            @input=${(e) => onChange(e.target.value)}
+          />
+          <input
+            class="input-text"
+            type="text"
+            placeholder=${placeholder}
+            .value=${strVal}
+            @change=${(e) => onChange(e.target.value)}
+          />
+          ${strVal
+            ? html`<button type="button" class="btn-small btn-clear" title="Clear" @click=${() => onChange("")}>✕</button>`
+            : ""}
+        </div>
+      </div>
+    `;
+  }
+
   _updateAction(actionKey, field, val) {
     const current = { ...(this.config[actionKey] || { action: actionKey === "tap_action" ? "more-info" : "none" }) };
     if (val === "" || val === undefined) {
@@ -2053,11 +2197,121 @@ class PassableBadgeEditor extends LitElement {
                   <option value="neutral">Neutral</option>
                 </select>
               </div>
+              ${this._renderColorInput(
+                "Custom Accent Color",
+                c.color || "",
+                (val) => this._valueChanged({ target: { configValue: "color", value: val } }),
+                "#00A650 or var(--...)"
+              )}
+            </div>
+
+            <div class="grid-2">
+              ${this._renderColorInput(
+                "Background Color",
+                c.background_color || "",
+                (val) => this._valueChanged({ target: { configValue: "background_color", value: val } }),
+                "Auto, #hex, or semantic"
+              )}
+              ${this._renderColorInput(
+                "Text Color",
+                c.text_color || "",
+                (val) => this._valueChanged({ target: { configValue: "text_color", value: val } }),
+                "Auto, #hex, or semantic"
+              )}
+            </div>
+          </div>
+        </details>
+
+        <details class="section-card">
+          <summary class="section-header">Value Thresholds (${(c.thresholds || []).length})</summary>
+          <div class="section-content">
+            <div class="hint-text">Change badge, text, or background color automatically based on numeric value (e.g. CPU temperature).</div>
+            <div class="grid-2">
               <div class="field-col">
-                <label class="field-label">Custom CSS Color</label>
-                <input class="input-text" type="text" placeholder="#00A650 or var(--...)" .value=${c.color || ""} .configValue=${"color"} @change=${this._valueChanged} />
+                <label class="field-label">Apply Threshold Color To</label>
+                <select class="input-select" .value=${c.threshold_apply_to || "auto"} .configValue=${"threshold_apply_to"} @change=${this._valueChanged}>
+                  <option value="auto">Auto (Use per-threshold fields)</option>
+                  <option value="text">Text &amp; Accent Color</option>
+                  <option value="background">Background &amp; Accent Color</option>
+                  <option value="all">All (Accent + Text)</option>
+                </select>
+              </div>
+              <div class="field-col">
+                <label class="field-label">Threshold Attribute (Optional)</label>
+                <input class="input-text" type="text" placeholder="Defaults to state" .value=${c.threshold_attribute || ""} .configValue=${"threshold_attribute"} @change=${this._valueChanged} />
               </div>
             </div>
+
+            <ha-selector
+              .hass=${this.hass}
+              .selector=${{ entity: {} }}
+              .value=${c.threshold_entity || ""}
+              .label=${"Threshold Entity (Defaults to Primary)"}
+              .configValue=${"threshold_entity"}
+              @value-changed=${this._valueChanged}
+            ></ha-selector>
+
+            <div class="btn-group">
+              <button type="button" class="btn-small" @click=${this._addThreshold}>+ Add Threshold</button>
+              <button type="button" class="btn-small" @click=${this._applyCpuTempPreset}>CPU Temp Preset</button>
+            </div>
+
+            ${(c.thresholds || []).map(
+              (th, idx) => html`
+                <div class="rule-card">
+                  <div class="row-between">
+                    <span class="field-label">From &ge; ${th.value ?? th.from ?? 0}</span>
+                    <button type="button" class="btn-small danger" @click=${() => this._removeThreshold(idx)}>✕</button>
+                  </div>
+                  <div class="grid-2">
+                    <div class="field-col">
+                      <label class="field-label">From Value (&ge;)</label>
+                      <input class="input-text" type="number" step="any" .value=${th.value ?? th.from ?? 0} @change=${(e) => this._updateThreshold(idx, "value", e.target.value)} />
+                    </div>
+                    ${this._renderColorInput(
+                      "Accent Color",
+                      th.color || "",
+                      (val) => this._updateThreshold(idx, "color", val),
+                      "good, warn, danger, #hex"
+                    )}
+                  </div>
+                  <div class="grid-2">
+                    ${this._renderColorInput(
+                      "Background Color",
+                      th.background_color || "",
+                      (val) => this._updateThreshold(idx, "background_color", val),
+                      "Optional bg color"
+                    )}
+                    ${this._renderColorInput(
+                      "Text Color",
+                      th.text_color || "",
+                      (val) => this._updateThreshold(idx, "text_color", val),
+                      "Optional text color"
+                    )}
+                  </div>
+                  <div class="grid-3">
+                    <input class="input-text" type="text" placeholder="Icon (mdi:...)" .value=${th.icon || ""} @change=${(e) => this._updateThreshold(idx, "icon", e.target.value)} />
+                    <select class="input-select" .value=${th.variant || ""} @change=${(e) => this._updateThreshold(idx, "variant", e.target.value)}>
+                      <option value="">Variant (Default)</option>
+                      <option value="tonal">Tonal</option>
+                      <option value="filled">Filled</option>
+                      <option value="tinted">Tinted</option>
+                      <option value="outlined">Outlined</option>
+                      <option value="elevated">Elevated</option>
+                      <option value="glass">Glass</option>
+                    </select>
+                    <select class="input-select" .value=${th.animation || ""} @change=${(e) => this._updateThreshold(idx, "animation", e.target.value)}>
+                      <option value="">Anim (Default)</option>
+                      <option value="none">None</option>
+                      <option value="pulse">Pulse</option>
+                      <option value="glow">Glow</option>
+                      <option value="breathe">Breathe</option>
+                      <option value="shake">Shake</option>
+                    </select>
+                  </div>
+                </div>
+              `
+            )}
           </div>
         </details>
 
@@ -2168,11 +2422,60 @@ class PassableBadgeEditor extends LitElement {
                       <option value="unavailable">Unavailable</option>
                       <option value="default">Default (Fallback)</option>
                     </select>
-                    <input class="input-text" type="text" placeholder="Value" .value=${rule.value ?? ""} @change=${(e) => this._updateRule(idx, "value", e.target.value)} />
+                    ${rule.operator === "between"
+                      ? html`
+                          <div class="grid-2">
+                            <input class="input-text" type="number" step="any" placeholder="Min" .value=${rule.min ?? ""} @change=${(e) => this._updateRule(idx, "min", e.target.value)} />
+                            <input class="input-text" type="number" step="any" placeholder="Max" .value=${rule.max ?? ""} @change=${(e) => this._updateRule(idx, "max", e.target.value)} />
+                          </div>
+                        `
+                      : html`<input class="input-text" type="text" placeholder="Value" .value=${rule.value ?? ""} @change=${(e) => this._updateRule(idx, "value", e.target.value)} />`}
                   </div>
                   <div class="grid-2">
-                    <input class="input-text" type="text" placeholder="Color (e.g. red, #00A650)" .value=${rule.color || ""} @change=${(e) => this._updateRule(idx, "color", e.target.value)} />
-                    <input class="input-text" type="text" placeholder="Icon (mdi:...)" .value=${rule.icon || ""} @change=${(e) => this._updateRule(idx, "icon", e.target.value)} />
+                    ${this._renderColorInput(
+                      "Accent Color",
+                      rule.color || "",
+                      (val) => this._updateRule(idx, "color", val),
+                      "red, #00A650"
+                    )}
+                    <div class="field-col">
+                      <label class="field-label">Icon</label>
+                      <input class="input-text" type="text" placeholder="Icon (mdi:...)" .value=${rule.icon || ""} @change=${(e) => this._updateRule(idx, "icon", e.target.value)} />
+                    </div>
+                  </div>
+                  <div class="grid-2">
+                    ${this._renderColorInput(
+                      "Background Color",
+                      rule.background_color || "",
+                      (val) => this._updateRule(idx, "background_color", val),
+                      "Optional bg color"
+                    )}
+                    ${this._renderColorInput(
+                      "Text Color",
+                      rule.text_color || "",
+                      (val) => this._updateRule(idx, "text_color", val),
+                      "Optional text color"
+                    )}
+                  </div>
+                  <div class="grid-2">
+                    <select class="input-select" .value=${rule.variant || ""} @change=${(e) => this._updateRule(idx, "variant", e.target.value)}>
+                      <option value="">Variant (Default)</option>
+                      <option value="tonal">Tonal</option>
+                      <option value="filled">Filled</option>
+                      <option value="tinted">Tinted</option>
+                      <option value="outlined">Outlined</option>
+                      <option value="elevated">Elevated</option>
+                      <option value="glass">Glass</option>
+                    </select>
+                    <select class="input-select" .value=${rule.animation || ""} @change=${(e) => this._updateRule(idx, "animation", e.target.value)}>
+                      <option value="">Animation (Default)</option>
+                      <option value="none">None</option>
+                      <option value="pulse">Pulse</option>
+                      <option value="glow">Glow</option>
+                      <option value="breathe">Breathe</option>
+                      <option value="spin">Spin</option>
+                      <option value="shake">Shake</option>
+                    </select>
                   </div>
                   <div class="grid-2">
                     <input class="input-text" type="text" placeholder="Label override" .value=${rule.label || ""} @change=${(e) => this._updateRule(idx, "label", e.target.value)} />
@@ -2261,6 +2564,20 @@ class PassableBadgeEditor extends LitElement {
       .section-header { padding: 12px 14px; font-weight: 700; font-size: 13px; cursor: pointer; color: var(--m3-on-surface); }
       .section-content { padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; border-top: 1px solid var(--m3-outline-variant); }
       .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+      .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+      .color-input-row { display: flex; align-items: center; gap: 6px; }
+      .color-input-row .input-text { flex: 1; min-width: 0; }
+      .color-swatch {
+        width: 34px;
+        height: 34px;
+        padding: 2px;
+        border: 1px solid var(--m3-outline-variant);
+        border-radius: 6px;
+        background: transparent;
+        cursor: pointer;
+        flex-shrink: 0;
+      }
+      .btn-clear { padding: 4px 8px; flex-shrink: 0; }
       .field-col { display: flex; flex-direction: column; gap: 4px; }
       .field-label { font-size: 12px; font-weight: 600; color: var(--m3-on-surface-variant); }
       .input-select, .input-text {
@@ -2327,6 +2644,7 @@ export {
   PassableBadge,
   PassableBadgeEditor,
   evaluateRules,
+  evaluateThresholds,
   evaluateMultiEntities,
   computeIndicator,
   resolveColor,
