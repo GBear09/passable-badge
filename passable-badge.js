@@ -1,6 +1,6 @@
 /**
  * Passable Badge
- * Version: 1.0.0
+ * Version: 1.1.1
  * GitHub: https://github.com/GBear09/passable-badge
  *
  * Material 3 Expressive custom badge for Home Assistant dashboards.
@@ -9,7 +9,7 @@
  * aggregation, live Jinja2 template subscriptions, and browser_mod actions.
  */
 
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.1.1";
 
 console.info(
   `%c PASSABLE-BADGE %c v${CARD_VERSION} IS LOADED `,
@@ -212,23 +212,27 @@ function normalizeMatchList(value) {
   return [String(value).trim().toLowerCase()];
 }
 
-function doesRuleMatch(rule, hass, primaryEntityId) {
+function doesRuleMatch(rule, hass, primaryEntityId, multiResult = null) {
   if (!rule || typeof rule !== "object") return false;
   const op = String(rule.operator || "==").trim().toLowerCase();
   if (op === "default") return true;
 
   const targetEntity = rule.entity || primaryEntityId;
   const stateObj = targetEntity && hass?.states ? hass.states[targetEntity] : null;
-  const rawVal = rule.attribute
+  const useMulti = !targetEntity && !rule.attribute && multiResult !== null;
+  const rawVal = useMulti
+    ? multiResult.numericValue
+    : rule.attribute
     ? stateObj?.attributes?.[rule.attribute]
     : stateObj?.state;
 
-  const isUnavailable =
-    !stateObj ||
-    rawVal === undefined ||
-    rawVal === null ||
-    String(stateObj.state).toLowerCase() === "unavailable" ||
-    String(stateObj.state).toLowerCase() === "unknown";
+  const isUnavailable = useMulti
+    ? !Number.isFinite(multiResult.numericValue)
+    : !stateObj ||
+      rawVal === undefined ||
+      rawVal === null ||
+      String(stateObj.state).toLowerCase() === "unavailable" ||
+      String(stateObj.state).toLowerCase() === "unknown";
 
   if (op === "unavailable") {
     return isUnavailable;
@@ -317,11 +321,11 @@ function extractRuleOverrides(rule) {
   return out;
 }
 
-function evaluateRules(rules, hass, primaryEntityId, mergeRules = false) {
+function evaluateRules(rules, hass, primaryEntityId, mergeRules = false, multiResult = null) {
   if (!Array.isArray(rules) || rules.length === 0) return null;
   if (!mergeRules) {
     for (const rule of rules) {
-      if (doesRuleMatch(rule, hass, primaryEntityId)) {
+      if (doesRuleMatch(rule, hass, primaryEntityId, multiResult)) {
         return extractRuleOverrides(rule);
       }
     }
@@ -329,7 +333,7 @@ function evaluateRules(rules, hass, primaryEntityId, mergeRules = false) {
   }
   let merged = null;
   for (const rule of rules) {
-    if (doesRuleMatch(rule, hass, primaryEntityId)) {
+    if (doesRuleMatch(rule, hass, primaryEntityId, multiResult)) {
       merged = { ...(merged || {}), ...extractRuleOverrides(rule) };
     }
   }
@@ -1069,8 +1073,14 @@ class PassableBadge extends LitElement {
     const stateObj = primaryEntity && this.hass?.states ? this.hass.states[primaryEntity] : null;
     const previewMode = this._isPreviewMode();
 
-    const ruleOverrides = evaluateRules(cfg.rules, this.hass, primaryEntity, Boolean(cfg.merge_rules));
     const multiResult = evaluateMultiEntities(cfg, this.hass);
+    const ruleOverrides = evaluateRules(
+      cfg.rules,
+      this.hass,
+      primaryEntity,
+      Boolean(cfg.merge_rules),
+      multiResult
+    );
     const thresholdOverrides = evaluateThresholds(cfg, this.hass, stateObj, multiResult);
     const mergedOverrides =
       thresholdOverrides || ruleOverrides

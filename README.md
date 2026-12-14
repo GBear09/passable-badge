@@ -1,7 +1,7 @@
 # Passable Badge
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/default)
-[![version](https://img.shields.io/badge/version-v1.1.0-blue.svg)](https://github.com/GBear09/passable-badge/releases)
+[![version](https://img.shields.io/badge/version-v1.1.1-blue.svg)](https://github.com/GBear09/passable-badge/releases)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 A robust, customizable **Material 3 Expressive** custom badge for Home Assistant (`custom:passable-badge`) aligned with the Passable dashboard card suite (`passable-room-card`, `passable-status-summary-card`, `passable-safety-card`, and Nerwyn Material You v5 tokens).

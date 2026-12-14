@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.1.1
+
+- Fixed `rules` evaluation on multi-entity aggregated badges (`entities` + `aggregate` without a single `entity`): `evaluateMultiEntities()` now runs before `evaluateRules()` and rules without a target `entity`/`attribute` fall back to `multiResult.numericValue` (matching `thresholds` and `indicator` behavior)
+
 ## v1.1.0
 
 - Added explicit `background_color` and `text_color` customization options (supporting semantic names, hex/RGB/CSS variables, and Jinja2 templates)
